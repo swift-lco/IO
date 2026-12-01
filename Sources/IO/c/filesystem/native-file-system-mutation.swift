@@ -250,6 +250,39 @@ enum NativeFileSystemMutation {
         }
     }
 
+    static func setPermissions(
+        _ input: URL,
+        _ mode: mode_t
+    ) throws {
+        let url =
+            mutationURL(
+                input
+            )
+
+        try url.withUnsafeFileSystemRepresentation {
+            pointer in
+
+            guard let pointer else {
+                throw FileSystemError(
+                    operation: .set_permissions,
+                    url: url,
+                    errno: EINVAL
+                )
+            }
+
+            guard chmod(
+                pointer,
+                mode
+            ) == 0 else {
+                throw FileSystemError(
+                    operation: .set_permissions,
+                    url: url,
+                    errno: errno
+                )
+            }
+        }
+    }
+
     static func remove(
         _ input: URL
     ) throws {

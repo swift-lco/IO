@@ -235,6 +235,7 @@ package enum TestIO {
         .init(name: "filesystem-resolution-reference-equivalence", body: testFileSystemResolutionReferenceEquivalence),
         .init(name: "filesystem-resolution-readlink-dispatch-equivalence", body: testReadlinkDispatchResolutionCandidate),
         .init(name: "filesystem-space-volume-and-allocated-size", body: testFileSystemSpace),
+        .init(name: "filesystem-set-permissions", body: testFileSystemSetPermissions),
         ]
     }
 

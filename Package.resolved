@@ -1,5 +1,5 @@
 {
-  "originHash" : "bf78a267d20bc09974f17ce62894d95af627a1ed64f2d066f375f1077257ee09",
+  "originHash" : "b6c88bcc3e158d42fa8ff1f8e795130a897bace326531e4d0a7846a94c936575",
   "pins" : [
     {
       "identity" : "atomos",
@@ -13,7 +13,7 @@
     {
       "identity" : "dsl",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-dsl/DSL.git",
+      "location" : "https://github.com/leviouwendijk/DSL.git",
       "state" : {
         "branch" : "master",
         "revision" : "14b60217f2e8d6c94e9869ec6f81697aa416c55d"
@@ -31,7 +31,7 @@
     {
       "identity" : "primitives",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-lco/Primitives.git",
+      "location" : "https://github.com/leviouwendijk/Primitives.git",
       "state" : {
         "branch" : "master",
         "revision" : "1e9c7defa2037e0b74be9e95d8e987442323d372"

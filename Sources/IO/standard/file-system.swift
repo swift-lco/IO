@@ -81,6 +81,31 @@ public struct FileSystem: Sendable {
         }
     }
 
+    /// Sets the POSIX permission bits of `url` (e.g. `0o600`), following symlinks.
+    /// One `chmod` on the native path.
+    public func setPermissions(
+        _ url: URL,
+        _ mode: mode_t
+    ) throws {
+        switch implementation {
+        case .foundation:
+            try FileManager.default.setAttributes(
+                [
+                    .posixPermissions: NSNumber(
+                        value: mode
+                    ),
+                ],
+                ofItemAtPath: url.standardizedFileURL.path
+            )
+
+        case .c:
+            try NativeFileSystemMutation.setPermissions(
+                url,
+                mode
+            )
+        }
+    }
+
     public func copy(
         _ source: URL,
         to destination: URL

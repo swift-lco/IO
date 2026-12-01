@@ -30,6 +30,7 @@ public struct FileSystemError:
         case move
         case replace
         case remove
+        case set_permissions
     }
 
     public enum Reason:
