@@ -43,7 +43,7 @@ enum NativeConfinedFileSystem {
         }
 
         let physical = (realPath(directory.path) ?? directory.path) + "/" + tail.joined(separator: "/")
-        try confinement.require(physical)
+        try confinement.require(physical, .write)
     }
 
     #if canImport(Darwin)
@@ -91,7 +91,8 @@ enum NativeConfinedFileSystem {
     static func parent(
         of url: URL,
         _ confinement: FileSystemConfinement,
-        operation: FileSystemError.Operation
+        operation: FileSystemError.Operation,
+        access: FileSystemConfinement.Access
     ) throws -> Parent {
         let standardized = url.standardizedFileURL
         let leaf = standardized.lastPathComponent
@@ -112,7 +113,7 @@ enum NativeConfinedFileSystem {
             leaf: leaf
         )
 
-        try confinement.require(parent.physicalPath)
+        try confinement.require(parent.physicalPath, access)
         return parent
     }
 
@@ -127,7 +128,7 @@ enum NativeConfinedFileSystem {
         var current = url
 
         for _ in 0..<symlinkLimit {
-            let parent = try parent(of: current, confinement, operation: operation)
+            let parent = try parent(of: current, confinement, operation: operation, access: .read)
             var info = stat()
 
             guard fstatat(parent.descriptor, parent.leaf, &info, AT_SYMLINK_NOFOLLOW) == 0,
@@ -176,7 +177,7 @@ enum NativeConfinedFileSystem {
             let target = followingSymlinks
                 ? try followed(url, confinement, operation: .inspect)
                 : url
-            let parent = try parent(of: target, confinement, operation: .inspect)
+            let parent = try parent(of: target, confinement, operation: .inspect, access: .read)
             var info = stat()
 
             guard fstatat(parent.descriptor, parent.leaf, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
@@ -221,7 +222,7 @@ enum NativeConfinedFileSystem {
         let target = followsFinalLink
             ? try followed(url, confinement, operation: .open)
             : url
-        let parent = try parent(of: target, confinement, operation: .open)
+        let parent = try parent(of: target, confinement, operation: .open, access: .write)
 
         while true {
             let descriptor = openat(parent.descriptor, parent.leaf, flags | O_NOFOLLOW, permissions)
@@ -241,7 +242,7 @@ enum NativeConfinedFileSystem {
         _ confinement: FileSystemConfinement
     ) throws {
         let target = try followed(url, confinement, operation: .set_permissions)
-        let parent = try parent(of: target, confinement, operation: .set_permissions)
+        let parent = try parent(of: target, confinement, operation: .set_permissions, access: .write)
 
         guard fchmodat(parent.descriptor, parent.leaf, mode, AT_SYMLINK_NOFOLLOW) == 0 else {
             throw FileSystemError(operation: .set_permissions, url: url, errno: errno)
@@ -255,8 +256,8 @@ enum NativeConfinedFileSystem {
         to destination: URL,
         _ confinement: FileSystemConfinement
     ) throws {
-        let from = try parent(of: source, confinement, operation: .move)
-        let to = try parent(of: destination, confinement, operation: .move)
+        let from = try parent(of: source, confinement, operation: .move, access: .write)
+        let to = try parent(of: destination, confinement, operation: .move, access: .write)
 
         guard from.physicalPath != to.physicalPath else {
             var info = stat()
@@ -295,8 +296,8 @@ enum NativeConfinedFileSystem {
         let target = followingSymlinks
             ? try followed(original, confinement, operation: .replace)
             : original
-        let into = try parent(of: target, confinement, operation: .replace)
-        let from = try parent(of: replacement, confinement, operation: .replace)
+        let into = try parent(of: target, confinement, operation: .replace, access: .write)
+        let from = try parent(of: replacement, confinement, operation: .replace, access: .write)
 
         let originalDescriptor = openat(into.descriptor, into.leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard originalDescriptor >= 0 else {
@@ -363,7 +364,7 @@ enum NativeConfinedFileSystem {
         _ url: URL,
         _ confinement: FileSystemConfinement
     ) throws {
-        let parent = try parent(of: url, confinement, operation: .remove)
+        let parent = try parent(of: url, confinement, operation: .remove, access: .write)
         try removeEntry(parent.descriptor, parent.leaf, url: url)
     }
 
@@ -455,8 +456,8 @@ enum NativeConfinedFileSystem {
         to destination: URL,
         _ confinement: FileSystemConfinement
     ) throws {
-        let from = try parent(of: source, confinement, operation: .copy)
-        let to = try parent(of: destination, confinement, operation: .copy)
+        let from = try parent(of: source, confinement, operation: .copy, access: .read)
+        let to = try parent(of: destination, confinement, operation: .copy, access: .write)
 
         do {
             try copyEntry(from.descriptor, from.leaf, to.descriptor, to.leaf, url: destination)
@@ -593,7 +594,7 @@ enum NativeConfinedFileSystem {
         }
 
         if missing.isEmpty {
-            try confinement.require(physical)
+            try confinement.require(physical, .write)
             let descriptor = try openDirectory(physical, operation: .create_directory, url: url)
             close(descriptor)
             return
@@ -609,7 +610,7 @@ enum NativeConfinedFileSystem {
 
         for name in missing {
             path = path == "/" ? "/" + name : path + "/" + name
-            try confinement.require(path)
+            try confinement.require(path, .write)
 
             if mkdirat(descriptor, name, 0o777) != 0, errno != EEXIST {
                 throw FileSystemError(operation: .create_directory, url: url, errno: errno)
@@ -634,7 +635,7 @@ enum NativeConfinedFileSystem {
         guard let physical = realPath(url.standardizedFileURL.path) else {
             throw FileSystemError(operation: .enumerate_directory, url: url, errno: ENOENT)
         }
-        try confinement.require(physical)
+        try confinement.require(physical, .read)
 
         let descriptor = try openDirectory(physical, operation: .enumerate_directory, url: url)
         defer { close(descriptor) }

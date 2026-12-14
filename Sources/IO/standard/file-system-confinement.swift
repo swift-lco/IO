@@ -35,10 +35,19 @@ public struct FileSystemConfinement: Sendable {
         public let physicalPath: String
     }
 
-    /// Called with each physical path an operation will act on, and the same
-    /// path as seen under its configured root. Throw to refuse it (a deny rule,
-    /// say). Runs without the confinement.
-    public typealias Validation = @Sendable (_ physical: URL, _ logical: URL) throws -> Void
+    /// What an operation does at a path.
+    public enum Access: Sendable, Hashable {
+        /// Inspection, listing, or the source of a copy.
+        case read
+        /// Anything that creates, changes or removes.
+        case write
+    }
+
+    /// Called with each physical path an operation will act on, the same path
+    /// as seen under its configured root, and what the operation does there.
+    /// Throw to refuse it (a deny rule, a read-only root). Runs without the
+    /// confinement.
+    public typealias Validation = @Sendable (_ physical: URL, _ logical: URL, _ access: Access) throws -> Void
 
     public let roots: [Root]
     public let validate: Validation?
@@ -80,7 +89,8 @@ public struct FileSystemConfinement: Sendable {
 
     /// Refuses `physicalPath` unless a root holds it and `validate` allows it.
     func require(
-        _ physicalPath: String
+        _ physicalPath: String,
+        _ access: Access
     ) throws {
         guard let logical = logical(physicalPath) else {
             throw FileSystemConfinementError.outsideRoots(
@@ -92,7 +102,8 @@ public struct FileSystemConfinement: Sendable {
             try FileSystem.unconfined {
                 try validate(
                     URL(fileURLWithPath: physicalPath),
-                    logical
+                    logical,
+                    access
                 )
             }
         }

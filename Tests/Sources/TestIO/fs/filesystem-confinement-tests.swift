@@ -79,7 +79,7 @@ extension TestIO {
 
         // The race: the parent is swapped for a link to outside after it was
         // checked. The write lands in the directory that was checked.
-        let swapping = FileSystemConfinement(roots: [root]) { physical, _ in
+        let swapping = FileSystemConfinement(roots: [root]) { physical, _, _ in
             guard physical.lastPathComponent == "raced.txt",
                   !FileManager.default.fileExists(atPath: root.appendingPathComponent("a-old").path)
             else { return }
@@ -100,7 +100,7 @@ extension TestIO {
         // The final component swapped for a link after the check: refused.
         try FileManager.default.removeItem(at: root.appendingPathComponent("a"))
         try FileManager.default.moveItem(at: root.appendingPathComponent("a-old"), to: root.appendingPathComponent("a"))
-        let leafSwap = FileSystemConfinement(roots: [root]) { physical, _ in
+        let leafSwap = FileSystemConfinement(roots: [root]) { physical, _, _ in
             guard physical.lastPathComponent == "leaf.txt",
                   !FileManager.default.fileExists(atPath: root.appendingPathComponent("a/leaf.txt").path)
             else { return }
@@ -118,8 +118,28 @@ extension TestIO {
         }
         try expectEqual(try outsideNames(), [], "confined.leaf-race.outside-empty")
 
+        // Reads and writes are told apart: a read-only area can be copied
+        // from but not written.
+        try FileSystem.default.directory.create(root.appendingPathComponent("ro"))
+        try write("ro\n", to: root.appendingPathComponent("ro/r.txt"))
+        let readOnly = FileSystemConfinement(roots: [root]) { _, logical, access in
+            if access == .write, logical.path.contains("/ro/") || logical.lastPathComponent == "ro" {
+                throw TestFailure(message: "read-only")
+            }
+        }
+        try FileSystem.confined(readOnly) {
+            try FileSystem.default.copy(root.appendingPathComponent("ro/r.txt"), to: root.appendingPathComponent("a/r.txt"))
+        }
+        do {
+            try FileSystem.confined(readOnly) {
+                try write("no\n", to: root.appendingPathComponent("ro/w.txt"))
+            }
+            throw TestFailure(message: "a write into the read-only area must be refused")
+        } catch let failure as TestFailure where failure.message == "read-only" {
+        }
+
         // A validator refusal stops the operation.
-        let denying = FileSystemConfinement(roots: [root]) { _, logical in
+        let denying = FileSystemConfinement(roots: [root]) { _, logical, _ in
             if logical.lastPathComponent == "denied.txt" {
                 throw TestFailure(message: "denied")
             }
