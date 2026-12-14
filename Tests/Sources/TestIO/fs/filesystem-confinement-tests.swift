@@ -1,0 +1,140 @@
+import Foundation
+@_spi(Testing) import IO
+
+/// Security scan 2026-12-12, F7 race: a link planted between authorization and
+/// the operation. Under a confinement the kernel refuses it.
+/// plans/code/io/issues/security/2026-12-12-batch-authorized-up-front.md
+extension TestIO {
+    static func testFileSystemConfinement() throws {
+        let base = temporaryURL(name: "filesystem-confinement")
+        let root = base.appendingPathComponent("root")
+        let outside = base.appendingPathComponent("outside")
+        try FileSystem.default.directory.create(root.appendingPathComponent("a"))
+        try FileSystem.default.directory.create(outside)
+        defer { try? FileSystem.default.remove(base) }
+
+        func write(_ text: String, to url: URL, mode: SystemFileDestinationMode = .create) throws {
+            var destination = Destination(try SystemFileDestination(path: url.path, mode: mode))
+            _ = try Data(text.utf8).withUnsafeBytes { try destination.write($0) }
+            try destination.close()
+        }
+
+        func outsideNames() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: outside.path).sorted()
+        }
+
+        let plain = FileSystemConfinement(roots: [root])
+
+        // Ordinary operations work inside the root.
+        try FileSystem.confined(plain) {
+            try FileSystem.default.directory.create(root.appendingPathComponent("a/b/c"))
+            try write("one\n", to: root.appendingPathComponent("a/b/c/f.txt"))
+            try write("two\n", to: root.appendingPathComponent("a/b/c/g.txt"))
+            try FileSystem.default.replace(
+                root.appendingPathComponent("a/b/c/f.txt"),
+                with: root.appendingPathComponent("a/b/c/g.txt")
+            )
+            try FileSystem.default.copy(root.appendingPathComponent("a/b"), to: root.appendingPathComponent("copy"))
+            try FileSystem.default.move(root.appendingPathComponent("copy"), to: root.appendingPathComponent("moved"))
+            try FileSystem.default.setPermissions(root.appendingPathComponent("moved/c/f.txt"), 0o600)
+            try expectEqual(
+                try FileSystem.default.directory.entries(root.appendingPathComponent("moved"), recursive: true).count,
+                2,
+                "confined.entries"
+            )
+            try FileSystem.default.remove(root.appendingPathComponent("moved"))
+        }
+
+        try expectEqual(
+            try String(contentsOf: root.appendingPathComponent("a/b/c/f.txt"), encoding: .utf8),
+            "two\n",
+            "confined.replace"
+        )
+        try expectEqual(
+            FileSystem.default.exists(root.appendingPathComponent("moved")),
+            false,
+            "confined.remove"
+        )
+
+        // A link to outside, already in place: refused before anything happens.
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("out"), withDestinationURL: outside)
+        for attempt in [
+            { try write("x\n", to: root.appendingPathComponent("out/x.txt")) },
+            { try FileSystem.default.directory.create(root.appendingPathComponent("out/d")) },
+            { try FileSystem.default.copy(root.appendingPathComponent("a/b/c/f.txt"), to: root.appendingPathComponent("out/f.txt")) },
+            { try write("x\n", to: root.appendingPathComponent("out"), mode: .truncate) },
+        ] as [() throws -> Void] {
+            do {
+                try FileSystem.confined(plain, attempt)
+                throw TestFailure(message: "an operation through a link to outside must be refused")
+            } catch is FileSystemConfinementError {
+            }
+        }
+        try expectEqual(try outsideNames(), [], "confined.static-link.outside-empty")
+
+        // The link itself can still be removed: the final component is never followed.
+        try FileSystem.confined(plain) {
+            try FileSystem.default.remove(root.appendingPathComponent("out"))
+        }
+
+        // The race: the parent is swapped for a link to outside after it was
+        // checked. The write lands in the directory that was checked.
+        let swapping = FileSystemConfinement(roots: [root]) { physical, _ in
+            guard physical.lastPathComponent == "raced.txt",
+                  !FileManager.default.fileExists(atPath: root.appendingPathComponent("a-old").path)
+            else { return }
+            try FileManager.default.moveItem(at: root.appendingPathComponent("a"), to: root.appendingPathComponent("a-old"))
+            try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("a"), withDestinationURL: outside)
+        }
+
+        try FileSystem.confined(swapping) {
+            try write("raced\n", to: root.appendingPathComponent("a/raced.txt"))
+        }
+        try expectEqual(try outsideNames(), [], "confined.race.outside-empty")
+        try expectEqual(
+            FileManager.default.fileExists(atPath: root.appendingPathComponent("a-old/raced.txt").path),
+            true,
+            "confined.race.written-where-checked"
+        )
+
+        // The final component swapped for a link after the check: refused.
+        try FileManager.default.removeItem(at: root.appendingPathComponent("a"))
+        try FileManager.default.moveItem(at: root.appendingPathComponent("a-old"), to: root.appendingPathComponent("a"))
+        let leafSwap = FileSystemConfinement(roots: [root]) { physical, _ in
+            guard physical.lastPathComponent == "leaf.txt",
+                  !FileManager.default.fileExists(atPath: root.appendingPathComponent("a/leaf.txt").path)
+            else { return }
+            try FileManager.default.createSymbolicLink(
+                at: root.appendingPathComponent("a/leaf.txt"),
+                withDestinationURL: outside.appendingPathComponent("leaf.txt")
+            )
+        }
+        do {
+            try FileSystem.confined(leafSwap) {
+                try write("leaf\n", to: root.appendingPathComponent("a/leaf.txt"))
+            }
+            throw TestFailure(message: "a final link planted after the check must be refused")
+        } catch is FileSystemError {
+        }
+        try expectEqual(try outsideNames(), [], "confined.leaf-race.outside-empty")
+
+        // A validator refusal stops the operation.
+        let denying = FileSystemConfinement(roots: [root]) { _, logical in
+            if logical.lastPathComponent == "denied.txt" {
+                throw TestFailure(message: "denied")
+            }
+        }
+        do {
+            try FileSystem.confined(denying) {
+                try write("no\n", to: root.appendingPathComponent("a/denied.txt"))
+            }
+            throw TestFailure(message: "the validator must be able to refuse")
+        } catch is TestFailure {
+        }
+        try expectEqual(
+            FileSystem.default.exists(root.appendingPathComponent("a/denied.txt")),
+            false,
+            "confined.validator"
+        )
+    }
+}

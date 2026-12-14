@@ -1,0 +1,158 @@
+import Foundation
+
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+/// Roots that every filesystem operation must stay inside, checked by the
+/// kernel at the moment of the operation rather than beforehand.
+///
+/// While a confinement is active (`FileSystem.confined`), `FileSystem`,
+/// `FileInspector` and `SystemFileDestination` act on a path this way:
+///
+/// 1. the parent directory is resolved to its canonical physical path;
+/// 2. that path plus the final component must lie inside a root and pass
+///    `validate`;
+/// 3. the parent is opened with `O_NOFOLLOW_ANY`, so a symlink anywhere in it,
+///    including one swapped in after step 1, fails with `ELOOP`;
+/// 4. the operation acts on the final component through that descriptor
+///    (`openat`, `renameatx_np`, `unlinkat`, `mkdirat`, `clonefileat`), never
+///    following a link there. Operations that follow a final link
+///    (writing through it, `exists`) follow it one validated hop at a time.
+///
+/// So a link planted between authorization and the operation cannot send the
+/// operation outside the roots: the kernel refuses it.
+///
+/// Darwin only. Elsewhere a confinement checks containment before the
+/// operation but cannot close the race.
+public struct FileSystemConfinement: Sendable {
+    public struct Root: Sendable, Hashable {
+        /// The root as configured (may pass through links, e.g. `/var`).
+        public let url: URL
+        /// Its canonical physical path.
+        public let physicalPath: String
+    }
+
+    /// Called with each physical path an operation will act on, and the same
+    /// path as seen under its configured root. Throw to refuse it (a deny rule,
+    /// say). Runs without the confinement.
+    public typealias Validation = @Sendable (_ physical: URL, _ logical: URL) throws -> Void
+
+    public let roots: [Root]
+    public let validate: Validation?
+
+    public init(
+        roots: [URL],
+        validate: Validation? = nil
+    ) {
+        self.roots = roots.map {
+            Root(
+                url: $0.standardizedFileURL,
+                physicalPath: NativeConfinedFileSystem.realPath(
+                    $0.standardizedFileURL.path
+                ) ?? $0.standardizedFileURL.path
+            )
+        }
+        self.validate = validate
+    }
+
+    /// The configured-root form of a physical path, or nil when no root holds it.
+    public func logical(
+        _ physicalPath: String
+    ) -> URL? {
+        for root in roots.sorted(by: { $0.physicalPath.count > $1.physicalPath.count }) {
+            if physicalPath == root.physicalPath {
+                return root.url
+            }
+
+            let prefix = root.physicalPath == "/" ? "/" : root.physicalPath + "/"
+            if physicalPath.hasPrefix(prefix) {
+                return root.url.appendingPathComponent(
+                    String(physicalPath.dropFirst(prefix.count))
+                )
+            }
+        }
+
+        return nil
+    }
+
+    /// Refuses `physicalPath` unless a root holds it and `validate` allows it.
+    func require(
+        _ physicalPath: String
+    ) throws {
+        guard let logical = logical(physicalPath) else {
+            throw FileSystemConfinementError.outsideRoots(
+                URL(fileURLWithPath: physicalPath)
+            )
+        }
+
+        if let validate {
+            try FileSystem.unconfined {
+                try validate(
+                    URL(fileURLWithPath: physicalPath),
+                    logical
+                )
+            }
+        }
+    }
+}
+
+public enum FileSystemConfinementError: Error, Sendable, Hashable, LocalizedError {
+    /// The path resolves outside every confinement root.
+    case outsideRoots(URL)
+    /// A final component led through more than 40 links.
+    case symlinkLimit(URL)
+    /// The operation has no confined form (a non-regular replace, say).
+    case unsupported(String, URL)
+
+    public var errorDescription: String? {
+        switch self {
+        case .outsideRoots(let url):
+            return "Path resolves outside the confined roots: \(url.path)"
+        case .symlinkLimit(let url):
+            return "Too many symbolic links at: \(url.path)"
+        case .unsupported(let operation, let url):
+            return "\(operation) has no confined form for: \(url.path)"
+        }
+    }
+}
+
+public extension FileSystem {
+    /// The confinement active for this task, if any.
+    static var confinement: FileSystemConfinement? {
+        activeConfinement
+    }
+
+    /// Runs `body` with every `FileSystem` operation confined to `confinement`
+    /// (nil runs it as is).
+    static func confined<T>(
+        _ confinement: FileSystemConfinement?,
+        _ body: () throws -> T
+    ) rethrows -> T {
+        guard let confinement else {
+            return try body()
+        }
+
+        return try $activeConfinement.withValue(
+            confinement,
+            operation: body
+        )
+    }
+
+    /// Runs `body` without any confinement: for trusted locations outside the
+    /// roots, such as a host's record or backup store.
+    static func unconfined<T>(
+        _ body: () throws -> T
+    ) rethrows -> T {
+        guard activeConfinement != nil else {
+            return try body()
+        }
+
+        return try $activeConfinement.withValue(
+            nil,
+            operation: body
+        )
+    }
+}

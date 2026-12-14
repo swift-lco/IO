@@ -53,12 +53,35 @@ public struct SystemFileDestination: DestinationBackend, ~Copyable {
         mode: SystemFileDestinationMode = .truncate,
         permissions: UInt16 = 0o666
     ) throws {
-        let descriptor = path.withCString { pointer in
-            systemDestinationOpen(
-                pointer,
-                mode: mode,
-                permissions: permissions
+        let descriptor: Int32
+
+        if let confinement = FileSystem.activeConfinement {
+            #if canImport(Darwin)
+            descriptor = try NativeConfinedFileSystem.openForWriting(
+                path,
+                flags: systemDestinationFlags(mode),
+                followsFinalLink: mode != .create,
+                permissions: mode_t(permissions),
+                confinement
             )
+            #else
+            try NativeConfinedFileSystem.precheck(URL(fileURLWithPath: path), confinement)
+            descriptor = path.withCString { pointer in
+                systemDestinationOpen(
+                    pointer,
+                    mode: mode,
+                    permissions: permissions
+                )
+            }
+            #endif
+        } else {
+            descriptor = path.withCString { pointer in
+                systemDestinationOpen(
+                    pointer,
+                    mode: mode,
+                    permissions: permissions
+                )
+            }
         }
 
         guard descriptor >= 0 else {
@@ -260,6 +283,35 @@ private func systemDestinationOpen(
     mode: SystemFileDestinationMode,
     permissions: UInt16
 ) -> Int32 {
+    let flags = systemDestinationFlags(
+        mode
+    )
+
+    while true {
+        #if canImport(Darwin)
+        let descriptor = Darwin.open(
+            path,
+            flags,
+            mode_t(permissions)
+        )
+        #elseif canImport(Glibc)
+        let descriptor = Glibc.open(
+            path,
+            flags,
+            mode_t(permissions)
+        )
+        #endif
+
+        if descriptor >= 0 || errno != EINTR {
+            return descriptor
+        }
+    }
+}
+
+@inline(__always)
+func systemDestinationFlags(
+    _ mode: SystemFileDestinationMode
+) -> Int32 {
     let flags: Int32
 
     switch mode {
@@ -285,25 +337,7 @@ private func systemDestinationOpen(
             | O_CLOEXEC
     }
 
-    while true {
-        #if canImport(Darwin)
-        let descriptor = Darwin.open(
-            path,
-            flags,
-            mode_t(permissions)
-        )
-        #elseif canImport(Glibc)
-        let descriptor = Glibc.open(
-            path,
-            flags,
-            mode_t(permissions)
-        )
-        #endif
-
-        if descriptor >= 0 || errno != EINTR {
-            return descriptor
-        }
-    }
+    return flags
 }
 
 @inline(__always)

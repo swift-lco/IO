@@ -28,6 +28,10 @@ public struct FileSystem: Sendable {
 
     let implementation: Implementation
 
+    /// See `FileSystemConfinement`. Read once per operation; unset costs no
+    /// syscall.
+    @TaskLocal static var activeConfinement: FileSystemConfinement?
+
     public init() {
         self.implementation = .c
     }
@@ -47,6 +51,14 @@ public struct FileSystem: Sendable {
     public func exists(
         _ url: URL
     ) -> Bool {
+        if let confinement = Self.activeConfinement {
+            #if canImport(Darwin)
+            return NativeConfinedFileSystem.exists(url, confinement)
+            #else
+            guard (try? NativeConfinedFileSystem.precheck(url, confinement)) != nil else { return false }
+            #endif
+        }
+
         switch implementation {
         case .foundation:
             return FileManager.default.fileExists(
@@ -87,6 +99,14 @@ public struct FileSystem: Sendable {
         _ url: URL,
         _ mode: mode_t
     ) throws {
+        if let confinement = Self.activeConfinement {
+            #if canImport(Darwin)
+            return try NativeConfinedFileSystem.setPermissions(url, mode, confinement)
+            #else
+            try NativeConfinedFileSystem.precheck(url, confinement)
+            #endif
+        }
+
         switch implementation {
         case .foundation:
             try FileManager.default.setAttributes(
@@ -110,6 +130,15 @@ public struct FileSystem: Sendable {
         _ source: URL,
         to destination: URL
     ) throws {
+        if let confinement = Self.activeConfinement {
+            #if canImport(Darwin)
+            return try NativeConfinedFileSystem.copy(source, to: destination, confinement)
+            #else
+            try NativeConfinedFileSystem.precheck(source, confinement)
+            try NativeConfinedFileSystem.precheck(destination, confinement)
+            #endif
+        }
+
         switch implementation {
         case .foundation:
             try FileManager.default.copyItem(
@@ -129,6 +158,15 @@ public struct FileSystem: Sendable {
         _ source: URL,
         to destination: URL
     ) throws {
+        if let confinement = Self.activeConfinement {
+            #if canImport(Darwin)
+            return try NativeConfinedFileSystem.move(source, to: destination, confinement)
+            #else
+            try NativeConfinedFileSystem.precheck(source, confinement)
+            try NativeConfinedFileSystem.precheck(destination, confinement)
+            #endif
+        }
+
         switch implementation {
         case .foundation:
             try FileManager.default.moveItem(
@@ -153,6 +191,15 @@ public struct FileSystem: Sendable {
         with replacement: URL,
         followingSymlinks: Bool = false
     ) throws {
+        if let confinement = Self.activeConfinement {
+            #if canImport(Darwin)
+            return try NativeConfinedFileSystem.replace(original, with: replacement, followingSymlinks: followingSymlinks, confinement)
+            #else
+            try NativeConfinedFileSystem.precheck(original, confinement)
+            try NativeConfinedFileSystem.precheck(replacement, confinement)
+            #endif
+        }
+
         switch implementation {
         case .foundation:
             let target = followingSymlinks
@@ -177,6 +224,14 @@ public struct FileSystem: Sendable {
     public func remove(
         _ url: URL
     ) throws {
+        if let confinement = Self.activeConfinement {
+            #if canImport(Darwin)
+            return try NativeConfinedFileSystem.remove(url, confinement)
+            #else
+            try NativeConfinedFileSystem.precheck(url, confinement)
+            #endif
+        }
+
         switch implementation {
         case .foundation:
             try FileManager.default.removeItem(
@@ -193,6 +248,16 @@ public struct FileSystem: Sendable {
     public func resolve(
         _ url: URL
     ) -> URL {
+        if let confinement = Self.activeConfinement {
+            #if canImport(Darwin)
+            if let followed = try? NativeConfinedFileSystem.followed(url, confinement, operation: .inspect) {
+                return followed
+            }
+            #else
+            _ = confinement
+            #endif
+        }
+
         switch implementation {
         case .foundation:
             return url
@@ -240,7 +305,15 @@ public extension FileSystem {
             intermediates: Bool = true,
             attributes: [FileAttributeKey: Any]? = nil
         ) throws {
-            switch implementation {
+            if let confinement = FileSystem.activeConfinement {
+            #if canImport(Darwin)
+            return try NativeConfinedFileSystem.createDirectory(url, intermediates: intermediates, confinement)
+            #else
+            try NativeConfinedFileSystem.precheck(url, confinement)
+            #endif
+        }
+
+        switch implementation {
             case .foundation:
                 try FileManager.default.createDirectory(
                     at: url.standardizedFileURL,
@@ -262,6 +335,21 @@ public extension FileSystem {
             properties: [URLResourceKey]? = nil,
             options: FileManager.DirectoryEnumerationOptions = []
         ) throws -> [URL] {
+            #if canImport(Darwin)
+            if let confinement = FileSystem.activeConfinement {
+                return try NativeConfinedFileSystem.entries(
+                    url,
+                    recursive: false,
+                    skipsHidden: options.contains(.skipsHiddenFiles),
+                    confinement
+                ).map(\.url)
+            }
+            #else
+            if let confinement = FileSystem.activeConfinement {
+                try NativeConfinedFileSystem.precheck(url, confinement)
+            }
+            #endif
+
             let url = url.standardizedFileURL
 
             do {
@@ -289,6 +377,21 @@ public extension FileSystem {
             options:
                 FileManager.DirectoryEnumerationOptions = []
         ) throws -> [FileSystemEntry] {
+            #if canImport(Darwin)
+            if let confinement = FileSystem.activeConfinement {
+                return try NativeConfinedFileSystem.entries(
+                    url,
+                    recursive: recursive,
+                    skipsHidden: options.contains(.skipsHiddenFiles),
+                    confinement
+                )
+            }
+            #else
+            if let confinement = FileSystem.activeConfinement {
+                try NativeConfinedFileSystem.precheck(url, confinement)
+            }
+            #endif
+
             switch implementation {
             case .foundation:
                 let keys: Set<URLResourceKey> = [

@@ -18,6 +18,18 @@ public struct FileInspector: Sendable {
     public func inspect(
         followingSymlinks: Bool = false
     ) throws -> FileMetadataSnapshot {
+        if let confinement = FileSystem.activeConfinement {
+            #if canImport(Darwin)
+            return try NativeConfinedFileSystem.inspect(
+                url,
+                followingSymlinks: followingSymlinks,
+                confinement
+            )
+            #else
+            try NativeConfinedFileSystem.precheck(url, confinement)
+            #endif
+        }
+
         if case .c = fileSystem.implementation {
             return try NativeFileSystem.inspect(
                 url,
