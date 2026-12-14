@@ -21,21 +21,92 @@ public struct FileSymlink: Sendable, Hashable {
         self.target = target
     }
 
-    /// The target as an absolute, lexically normalized URL: a relative
-    /// target is taken from the link's directory.
+    /// Where the kernel lands when it follows this link: a relative target is
+    /// taken from the link's directory, and each `..` applies to the directory
+    /// actually reached so far, links before it included. So `s/../Y`, with
+    /// `s` a link, ends next to `s`'s target, not next to `s`.
+    ///
+    /// Links that are not followed by a `..` stay in the result, for the
+    /// caller to find and follow. Costs nothing on the filesystem unless the
+    /// target or `rest` contains `..`.
     public var destination: URL {
-        if target.hasPrefix("/") {
-            return URL(
-                fileURLWithPath: target
-            ).standardizedFileURL
+        destination(
+            appending: ""
+        )
+    }
+
+    /// `destination`, then `rest` (the part of a path after this link),
+    /// resolved in the same kernel order.
+    public func destination(
+        appending rest: String
+    ) -> URL {
+        var current = target.hasPrefix("/")
+            ? ""
+            : url.deletingLastPathComponent().path
+
+        if current == "/" {
+            current = ""
         }
 
-        return url
-            .deletingLastPathComponent()
-            .appendingPathComponent(
-                target
+        for component in (target + "/" + rest).split(separator: "/") {
+            switch component {
+            case ".":
+                continue
+
+            case "..":
+                let physical = Self.physical(
+                    current
+                )
+                current = physical == "/"
+                    ? ""
+                    : (physical as NSString).deletingLastPathComponent
+
+                if current == "/" {
+                    current = ""
+                }
+
+            default:
+                current += "/" + component
+            }
+        }
+
+        return URL(
+            fileURLWithPath: current.isEmpty ? "/" : current
+        )
+    }
+
+    /// `path` with its links resolved, as far as it exists; a missing tail is
+    /// kept as written (the kernel would fail on it, or create it there).
+    static func physical(
+        _ path: String
+    ) -> String {
+        guard !path.isEmpty else {
+            return "/"
+        }
+
+        var existing = path
+        var tail: [String] = []
+        var info = stat()
+
+        while existing != "/",
+              existing.withCString({ lstat($0, &info) }) != 0 {
+            tail.append(
+                (existing as NSString).lastPathComponent
             )
-            .standardizedFileURL
+            existing = (existing as NSString).deletingLastPathComponent
+        }
+
+        var resolved = NativeFileSystem.resolve(
+            URL(fileURLWithPath: existing)
+        ).path
+
+        for component in tail.reversed() {
+            resolved = resolved == "/"
+                ? "/" + component
+                : resolved + "/" + component
+        }
+
+        return resolved
     }
 }
 
