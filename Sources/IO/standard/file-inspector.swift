@@ -19,7 +19,7 @@ public struct FileInspector: Sendable {
         followingSymlinks: Bool = false
     ) throws -> FileMetadataSnapshot {
         if let confinement = FileSystem.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             return try NativeConfinedFileSystem.inspect(
                 url,
                 followingSymlinks: followingSymlinks,

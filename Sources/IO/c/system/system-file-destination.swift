@@ -56,7 +56,7 @@ public struct SystemFileDestination: DestinationBackend, ~Copyable {
         let descriptor: Int32
 
         if let confinement = FileSystem.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             descriptor = try NativeConfinedFileSystem.openForWriting(
                 path,
                 flags: systemDestinationFlags(mode),

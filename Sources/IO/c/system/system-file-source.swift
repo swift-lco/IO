@@ -58,7 +58,7 @@ public struct SystemFileSource: SourceBackend, ~Copyable {
         let descriptor: Int32
 
         if let confinement = FileSystem.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             do {
                 descriptor = try NativeConfinedFileSystem.openForReading(
                     path,

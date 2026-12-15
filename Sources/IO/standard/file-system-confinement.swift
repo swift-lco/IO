@@ -25,8 +25,10 @@ import Glibc
 /// So a link planted between authorization and the operation cannot send the
 /// operation outside the roots: the kernel refuses it.
 ///
-/// Darwin only. Elsewhere a confinement checks containment before the
-/// operation but cannot close the race.
+/// Darwin opens the parent with `O_NOFOLLOW_ANY`; Linux walks to it one
+/// component at a time with `O_NOFOLLOW` (one open per component), and renames
+/// a file without replacing through `linkat`. Other platforms check
+/// containment before the operation only.
 public struct FileSystemConfinement: Sendable {
     public struct Root: Sendable, Hashable {
         /// The root as configured (may pass through links, e.g. `/var`).

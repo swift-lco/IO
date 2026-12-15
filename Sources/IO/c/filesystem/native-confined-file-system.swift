@@ -46,8 +46,6 @@ enum NativeConfinedFileSystem {
         try confinement.require(physical, .write)
     }
 
-    #if canImport(Darwin)
-
     /// A parent directory held open, and the final component to act on.
     final class Parent {
         let descriptor: Int32
@@ -75,6 +73,7 @@ enum NativeConfinedFileSystem {
         operation: FileSystemError.Operation,
         url: URL
     ) throws -> Int32 {
+        #if canImport(Darwin)
         let descriptor = physicalPath.withCString {
             open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
         }
@@ -84,6 +83,65 @@ enum NativeConfinedFileSystem {
         }
 
         return descriptor
+        #else
+        // No O_NOFOLLOW_ANY: walk from `/`, one component at a time, never
+        // following a link. Same guarantee, one open per component.
+        var descriptor = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            throw FileSystemError(operation: operation, url: url, errno: errno)
+        }
+
+        for component in physicalPath.split(separator: "/") {
+            let next = openat(
+                descriptor,
+                String(component),
+                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+            )
+            let code = errno
+            close(descriptor)
+
+            guard next >= 0 else {
+                throw FileSystemError(operation: operation, url: url, errno: code)
+            }
+            descriptor = next
+        }
+
+        return descriptor
+        #endif
+    }
+
+    /// Renames without replacing an existing entry. Darwin: one
+    /// `renameatx_np(RENAME_EXCL)`. Linux: `linkat` + `unlinkat` for a file
+    /// (atomic no-replace); a directory is checked, then renamed, inside the
+    /// directories already held, so the gap cannot leave them.
+    static func renameNoReplace(
+        _ fromDirectory: Int32,
+        _ fromName: String,
+        _ toDirectory: Int32,
+        _ toName: String
+    ) -> Int32 {
+        #if canImport(Darwin)
+        return renameatx_np(fromDirectory, fromName, toDirectory, toName, UInt32(RENAME_EXCL))
+        #else
+        var info = stat()
+        guard fstatat(fromDirectory, fromName, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+            return -1
+        }
+
+        if info.st_mode & mode_t(S_IFMT) != mode_t(S_IFDIR) {
+            guard linkat(fromDirectory, fromName, toDirectory, toName, 0) == 0 else {
+                return -1
+            }
+            return unlinkat(fromDirectory, fromName, 0)
+        }
+
+        var existing = stat()
+        if fstatat(toDirectory, toName, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
+            errno = EEXIST
+            return -1
+        }
+        return renameat(fromDirectory, fromName, toDirectory, toName)
+        #endif
     }
 
     /// The parent of `url`, canonical, checked and open; `url`'s own final
@@ -134,7 +192,7 @@ enum NativeConfinedFileSystem {
             var info = stat()
 
             guard fstatat(parent.descriptor, parent.leaf, &info, AT_SYMLINK_NOFOLLOW) == 0,
-                  info.st_mode & S_IFMT == S_IFLNK
+                  info.st_mode & mode_t(S_IFMT) == mode_t(S_IFLNK)
             else {
                 return parent
             }
@@ -280,9 +338,22 @@ enum NativeConfinedFileSystem {
     ) throws {
         let parent = try followedParent(url, confinement, operation: .set_permissions, access: .write)
 
+        #if canImport(Darwin)
         guard fchmodat(parent.descriptor, parent.leaf, mode, AT_SYMLINK_NOFOLLOW) == 0 else {
             throw FileSystemError(operation: .set_permissions, url: url, errno: errno)
         }
+        #else
+        // Linux fchmodat has no working AT_SYMLINK_NOFOLLOW: open the entry
+        // without following it and change the descriptor.
+        let descriptor = openat(parent.descriptor, parent.leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            throw FileSystemError(operation: .set_permissions, url: url, errno: errno)
+        }
+        defer { close(descriptor) }
+        guard fchmod(descriptor, mode) == 0 else {
+            throw FileSystemError(operation: .set_permissions, url: url, errno: errno)
+        }
+        #endif
     }
 
     // MARK: - namespace
@@ -303,7 +374,7 @@ enum NativeConfinedFileSystem {
             return
         }
 
-        if renameatx_np(from.descriptor, from.leaf, to.descriptor, to.leaf, UInt32(RENAME_EXCL)) == 0 {
+        if renameNoReplace(from.descriptor, from.leaf, to.descriptor, to.leaf) == 0 {
             return
         }
 
@@ -344,7 +415,7 @@ enum NativeConfinedFileSystem {
         guard fstat(originalDescriptor, &info) == 0 else {
             throw FileSystemError(operation: .replace, url: original, errno: errno)
         }
-        guard info.st_mode & S_IFMT == S_IFREG else {
+        guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
             throw FileSystemConfinementError.unsupported("replace of a non-regular file", original)
         }
 
@@ -358,6 +429,7 @@ enum NativeConfinedFileSystem {
             throw FileSystemError(operation: .replace, url: replacement, errno: errno)
         }
 
+        #if canImport(Darwin)
         if let acl = acl_get_fd_np(originalDescriptor, ACL_TYPE_EXTENDED) {
             defer { acl_free(UnsafeMutableRawPointer(acl)) }
             _ = acl_set_fd_np(replacementDescriptor, acl, ACL_TYPE_EXTENDED)
@@ -371,8 +443,15 @@ enum NativeConfinedFileSystem {
 
         // The replacement's name now holds the original's old bytes.
         _ = unlinkat(from.descriptor, from.leaf, 0)
+        #else
+        // `renameat` replaces atomically; the original's bytes go with it.
+        guard renameat(from.descriptor, from.leaf, into.descriptor, into.leaf) == 0 else {
+            throw FileSystemError(operation: .replace, url: original, errno: errno)
+        }
+        #endif
     }
 
+    #if canImport(Darwin)
     private static func copyBirthTime(
         from source: Int32,
         to destination: Int32
@@ -394,6 +473,7 @@ enum NativeConfinedFileSystem {
         var time = buffer.time
         _ = fsetattrlist(destination, &attributes, &time, MemoryLayout<timespec>.size, 0)
     }
+    #endif
 
     static func remove(
         _ url: URL,
@@ -475,7 +555,10 @@ enum NativeConfinedFileSystem {
         var names: [String] = []
         while let entry = readdir(stream) {
             let name = withUnsafePointer(to: entry.pointee.d_name) {
-                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
+                $0.withMemoryRebound(
+                    to: CChar.self,
+                    capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)
+                ) {
                     String(cString: $0)
                 }
             }
@@ -518,8 +601,9 @@ enum NativeConfinedFileSystem {
             throw FileSystemError(operation: .copy, url: url, errno: errno)
         }
 
-        switch info.st_mode & S_IFMT {
-        case S_IFREG:
+        switch info.st_mode & mode_t(S_IFMT) {
+        case mode_t(S_IFREG):
+            #if canImport(Darwin)
             if clonefileat(
                 sourceDirectory, sourceName, destinationDirectory, destinationName,
                 UInt32(CLONE_ACL) | UInt32(CLONE_NOFOLLOW)
@@ -531,13 +615,14 @@ enum NativeConfinedFileSystem {
             guard code != EEXIST, !FileSystemError.isCapacity(code) else {
                 throw FileSystemError(operation: .copy, url: url, errno: code)
             }
+            #endif
 
             try copyFileContents(
                 sourceDirectory, sourceName, destinationDirectory, destinationName,
                 mode: info.st_mode & 0o7777, url: url
             )
 
-        case S_IFLNK:
+        case mode_t(S_IFLNK):
             var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
             let count = readlinkat(sourceDirectory, sourceName, &buffer, Int(PATH_MAX))
             guard count >= 0 else {
@@ -548,7 +633,7 @@ enum NativeConfinedFileSystem {
                 throw FileSystemError(operation: .copy, url: url, errno: errno)
             }
 
-        case S_IFDIR:
+        case mode_t(S_IFDIR):
             guard mkdirat(destinationDirectory, destinationName, info.st_mode & 0o7777) == 0 else {
                 throw FileSystemError(operation: .copy, url: url, errno: errno)
             }
@@ -599,9 +684,34 @@ enum NativeConfinedFileSystem {
         }
         defer { close(output) }
 
+        #if canImport(Darwin)
         guard fcopyfile(input, output, nil, copyfile_flags_t(COPYFILE_ALL)) == 0 else {
             throw FileSystemError(operation: .copy, url: url, errno: errno)
         }
+        #else
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            let count = read(input, &buffer, buffer.count)
+            if count == 0 {
+                break
+            }
+            guard count > 0 else {
+                if errno == EINTR { continue }
+                throw FileSystemError(operation: .copy, url: url, errno: errno)
+            }
+            var offset = 0
+            while offset < count {
+                let written = buffer.withUnsafeBytes {
+                    write(output, $0.baseAddress?.advanced(by: offset), count - offset)
+                }
+                guard written > 0 else {
+                    if written < 0, errno == EINTR { continue }
+                    throw FileSystemError(operation: .copy, url: url, errno: errno)
+                }
+                offset += written
+            }
+        }
+        #endif
     }
 
     // MARK: - directories
@@ -683,10 +793,10 @@ enum NativeConfinedFileSystem {
     private static func entryKind(
         _ mode: mode_t
     ) -> FileKind {
-        switch mode & S_IFMT {
-        case S_IFREG: return .file
-        case S_IFDIR: return .directory
-        case S_IFLNK: return .symlink
+        switch mode & mode_t(S_IFMT) {
+        case mode_t(S_IFREG): return .file
+        case mode_t(S_IFDIR): return .directory
+        case mode_t(S_IFLNK): return .symlink
         default: return .other
         }
     }
@@ -723,5 +833,4 @@ enum NativeConfinedFileSystem {
         }
     }
 
-    #endif
 }

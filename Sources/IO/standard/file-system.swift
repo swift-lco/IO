@@ -52,7 +52,7 @@ public struct FileSystem: Sendable {
         _ url: URL
     ) -> Bool {
         if let confinement = Self.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             return NativeConfinedFileSystem.exists(url, confinement)
             #else
             guard (try? NativeConfinedFileSystem.precheck(url, confinement)) != nil else { return false }
@@ -100,7 +100,7 @@ public struct FileSystem: Sendable {
         _ mode: mode_t
     ) throws {
         if let confinement = Self.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             return try NativeConfinedFileSystem.setPermissions(url, mode, confinement)
             #else
             try NativeConfinedFileSystem.precheck(url, confinement)
@@ -131,7 +131,7 @@ public struct FileSystem: Sendable {
         to destination: URL
     ) throws {
         if let confinement = Self.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             return try NativeConfinedFileSystem.copy(source, to: destination, confinement)
             #else
             try NativeConfinedFileSystem.precheck(source, confinement)
@@ -159,7 +159,7 @@ public struct FileSystem: Sendable {
         to destination: URL
     ) throws {
         if let confinement = Self.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             return try NativeConfinedFileSystem.move(source, to: destination, confinement)
             #else
             try NativeConfinedFileSystem.precheck(source, confinement)
@@ -192,7 +192,7 @@ public struct FileSystem: Sendable {
         followingSymlinks: Bool = false
     ) throws {
         if let confinement = Self.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             return try NativeConfinedFileSystem.replace(original, with: replacement, followingSymlinks: followingSymlinks, confinement)
             #else
             try NativeConfinedFileSystem.precheck(original, confinement)
@@ -225,7 +225,7 @@ public struct FileSystem: Sendable {
         _ url: URL
     ) throws {
         if let confinement = Self.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             return try NativeConfinedFileSystem.remove(url, confinement)
             #else
             try NativeConfinedFileSystem.precheck(url, confinement)
@@ -249,7 +249,7 @@ public struct FileSystem: Sendable {
         _ url: URL
     ) -> URL {
         if let confinement = Self.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             if let followed = try? NativeConfinedFileSystem.followed(url, confinement, operation: .inspect) {
                 return followed
             }
@@ -306,7 +306,7 @@ public extension FileSystem {
             attributes: [FileAttributeKey: Any]? = nil
         ) throws {
             if let confinement = FileSystem.activeConfinement {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             return try NativeConfinedFileSystem.createDirectory(url, intermediates: intermediates, confinement)
             #else
             try NativeConfinedFileSystem.precheck(url, confinement)
@@ -335,7 +335,7 @@ public extension FileSystem {
             properties: [URLResourceKey]? = nil,
             options: FileManager.DirectoryEnumerationOptions = []
         ) throws -> [URL] {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             if let confinement = FileSystem.activeConfinement {
                 return try NativeConfinedFileSystem.entries(
                     url,
@@ -377,7 +377,7 @@ public extension FileSystem {
             options:
                 FileManager.DirectoryEnumerationOptions = []
         ) throws -> [FileSystemEntry] {
-            #if canImport(Darwin)
+            #if canImport(Darwin) || canImport(Glibc)
             if let confinement = FileSystem.activeConfinement {
                 return try NativeConfinedFileSystem.entries(
                     url,
