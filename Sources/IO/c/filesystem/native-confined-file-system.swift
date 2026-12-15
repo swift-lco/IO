@@ -117,24 +117,26 @@ enum NativeConfinedFileSystem {
         return parent
     }
 
-    /// `url` with a final symlink followed, one checked hop at a time, until
-    /// the final component is not a link (or does not exist). Returns the
-    /// physical URL.
-    static func followed(
+    /// The parent of `url` after following a final symlink, one checked hop
+    /// at a time, until the final component is not a link (or does not exist).
+    /// The parent comes back open: the operation acts on exactly the
+    /// directory that was checked.
+    static func followedParent(
         _ url: URL,
         _ confinement: FileSystemConfinement,
-        operation: FileSystemError.Operation
-    ) throws -> URL {
+        operation: FileSystemError.Operation,
+        access: FileSystemConfinement.Access
+    ) throws -> Parent {
         var current = url
 
         for _ in 0..<symlinkLimit {
-            let parent = try parent(of: current, confinement, operation: operation, access: .read)
+            let parent = try parent(of: current, confinement, operation: operation, access: access)
             var info = stat()
 
             guard fstatat(parent.descriptor, parent.leaf, &info, AT_SYMLINK_NOFOLLOW) == 0,
                   info.st_mode & S_IFMT == S_IFLNK
             else {
-                return URL(fileURLWithPath: parent.physicalPath)
+                return parent
             }
 
             var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
@@ -157,6 +159,17 @@ enum NativeConfinedFileSystem {
         throw FileSystemConfinementError.symlinkLimit(url)
     }
 
+    /// The physical URL `url` leads to, a final link followed.
+    static func followed(
+        _ url: URL,
+        _ confinement: FileSystemConfinement,
+        operation: FileSystemError.Operation
+    ) throws -> URL {
+        URL(
+            fileURLWithPath: try followedParent(url, confinement, operation: operation, access: .read).physicalPath
+        )
+    }
+
     // MARK: - inspection
 
     static func inspect(
@@ -174,10 +187,9 @@ enum NativeConfinedFileSystem {
         )
 
         do {
-            let target = followingSymlinks
-                ? try followed(url, confinement, operation: .inspect)
-                : url
-            let parent = try parent(of: target, confinement, operation: .inspect, access: .read)
+            let parent = followingSymlinks
+                ? try followedParent(url, confinement, operation: .inspect, access: .read)
+                : try parent(of: url, confinement, operation: .inspect, access: .read)
             var info = stat()
 
             guard fstatat(parent.descriptor, parent.leaf, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
@@ -219,13 +231,34 @@ enum NativeConfinedFileSystem {
         _ confinement: FileSystemConfinement
     ) throws -> Int32 {
         let url = URL(fileURLWithPath: path)
-        let target = followsFinalLink
-            ? try followed(url, confinement, operation: .open)
-            : url
-        let parent = try parent(of: target, confinement, operation: .open, access: .write)
+        let parent = followsFinalLink
+            ? try followedParent(url, confinement, operation: .open, access: .write)
+            : try parent(of: url, confinement, operation: .open, access: .write)
 
         while true {
             let descriptor = openat(parent.descriptor, parent.leaf, flags | O_NOFOLLOW, permissions)
+            if descriptor >= 0 {
+                return descriptor
+            }
+            if errno == EINTR {
+                continue
+            }
+            throw FileSystemError(operation: .open, url: url, errno: errno)
+        }
+    }
+
+    /// Opens a file for reading, through a final link one checked hop at a
+    /// time, as an unconfined open follows it.
+    static func openForReading(
+        _ path: String,
+        flags: Int32,
+        _ confinement: FileSystemConfinement
+    ) throws -> Int32 {
+        let url = URL(fileURLWithPath: path)
+        let parent = try followedParent(url, confinement, operation: .open, access: .read)
+
+        while true {
+            let descriptor = openat(parent.descriptor, parent.leaf, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | flags)
             if descriptor >= 0 {
                 return descriptor
             }
@@ -241,8 +274,7 @@ enum NativeConfinedFileSystem {
         _ mode: mode_t,
         _ confinement: FileSystemConfinement
     ) throws {
-        let target = try followed(url, confinement, operation: .set_permissions)
-        let parent = try parent(of: target, confinement, operation: .set_permissions, access: .write)
+        let parent = try followedParent(url, confinement, operation: .set_permissions, access: .write)
 
         guard fchmodat(parent.descriptor, parent.leaf, mode, AT_SYMLINK_NOFOLLOW) == 0 else {
             throw FileSystemError(operation: .set_permissions, url: url, errno: errno)
@@ -293,10 +325,9 @@ enum NativeConfinedFileSystem {
         followingSymlinks: Bool,
         _ confinement: FileSystemConfinement
     ) throws {
-        let target = followingSymlinks
-            ? try followed(original, confinement, operation: .replace)
-            : original
-        let into = try parent(of: target, confinement, operation: .replace, access: .write)
+        let into = followingSymlinks
+            ? try followedParent(original, confinement, operation: .replace, access: .write)
+            : try parent(of: original, confinement, operation: .replace, access: .write)
         let from = try parent(of: replacement, confinement, operation: .replace, access: .write)
 
         let originalDescriptor = openat(into.descriptor, into.leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)

@@ -152,6 +152,22 @@ public extension FileSystem {
         )
     }
 
+    /// `confined` for async work: every operation in `body` and the tasks it
+    /// awaits is confined (task-local).
+    nonisolated(nonsending) static func confined<T>(
+        _ confinement: FileSystemConfinement?,
+        _ body: nonisolated(nonsending) () async throws -> T
+    ) async rethrows -> T {
+        guard let confinement else {
+            return try await body()
+        }
+
+        return try await $activeConfinement.withValue(
+            confinement,
+            operation: body
+        )
+    }
+
     /// Runs `body` without any confinement: for trusted locations outside the
     /// roots, such as a host's record or backup store.
     static func unconfined<T>(

@@ -455,6 +455,10 @@ public extension FileSystem {
         func isEmpty(
             _ url: URL
         ) throws -> Bool {
+            if FileSystem.activeConfinement != nil {
+                return try entries(url).isEmpty
+            }
+
             switch implementation {
             case .foundation:
                 let url = url.standardizedFileURL

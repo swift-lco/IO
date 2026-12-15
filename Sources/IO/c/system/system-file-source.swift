@@ -55,11 +55,40 @@ public struct SystemFileSource: SourceBackend, ~Copyable {
         cachePolicy: FileReadCachePolicy = .system,
         openNonblocking: Bool = false
     ) throws {
-        let descriptor = path.withCString { pointer in
-            systemOpenReadOnly(
-                pointer,
-                flags: openNonblocking ? O_NONBLOCK : 0
-            )
+        let descriptor: Int32
+
+        if let confinement = FileSystem.activeConfinement {
+            #if canImport(Darwin)
+            do {
+                descriptor = try NativeConfinedFileSystem.openForReading(
+                    path,
+                    flags: openNonblocking ? O_NONBLOCK : 0,
+                    confinement
+                )
+            } catch let error as FileSystemError {
+                // Same error shape as an unconfined open, so readers keep
+                // mapping a missing file to their missing-file policy.
+                throw SystemFileSourceError.open(
+                    path: path,
+                    code: error.errno
+                )
+            }
+            #else
+            try NativeConfinedFileSystem.precheck(URL(fileURLWithPath: path), confinement)
+            descriptor = path.withCString { pointer in
+                systemOpenReadOnly(
+                    pointer,
+                    flags: openNonblocking ? O_NONBLOCK : 0
+                )
+            }
+            #endif
+        } else {
+            descriptor = path.withCString { pointer in
+                systemOpenReadOnly(
+                    pointer,
+                    flags: openNonblocking ? O_NONBLOCK : 0
+                )
+            }
         }
 
         guard descriptor >= 0 else {

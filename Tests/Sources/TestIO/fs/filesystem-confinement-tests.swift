@@ -138,6 +138,70 @@ extension TestIO {
         } catch let failure as TestFailure where failure.message == "read-only" {
         }
 
+        // Reads: through the source a reader opens, a link to outside is
+        // refused, a link inside is followed, and the parent swap is bypassed.
+        try write("secret\n", to: outside.appendingPathComponent("secret.txt"))
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("a/leak"),
+            withDestinationURL: outside.appendingPathComponent("secret.txt")
+        )
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("a/inside"),
+            withDestinationURL: root.appendingPathComponent("a/b/c/f.txt")
+        )
+
+        func read(_ url: URL) throws -> String {
+            var source = Source(try SystemFileSource(path: url.path))
+            var data = Data()
+            while true {
+                switch try source.prepare() {
+                case .bytes:
+                    let count = source.bufferedByteCount
+                    source.withReadableRegions { first, second in
+                        first.withUnsafeBytes { data.append(contentsOf: $0) }
+                        second.withUnsafeBytes { data.append(contentsOf: $0) }
+                    }
+                    try source.consume(count)
+                case .end:
+                    return String(decoding: data, as: UTF8.self)
+                case .unavailable, .buffer_full:
+                    throw TestFailure(message: "source stalled")
+                }
+            }
+        }
+
+        do {
+            _ = try FileSystem.confined(plain) { try read(root.appendingPathComponent("a/leak")) }
+            throw TestFailure(message: "a read through a link to outside must be refused")
+        } catch is FileSystemConfinementError {
+        }
+        try expectEqual(
+            try FileSystem.confined(plain) { try read(root.appendingPathComponent("a/inside")) },
+            "two\n",
+            "confined.read.inside-link"
+        )
+
+        try write("kept\n", to: root.appendingPathComponent("a/kept.txt"))
+        let readSwap = FileSystemConfinement(roots: [root]) { physical, _, access in
+            guard access == .read,
+                  physical.lastPathComponent == "kept.txt",
+                  !FileManager.default.fileExists(atPath: root.appendingPathComponent("a-moved").path)
+            else { return }
+            try FileManager.default.moveItem(at: root.appendingPathComponent("a"), to: root.appendingPathComponent("a-moved"))
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("a"), withIntermediateDirectories: false)
+            try FileManager.default.createSymbolicLink(
+                at: root.appendingPathComponent("a/kept.txt"),
+                withDestinationURL: outside.appendingPathComponent("secret.txt")
+            )
+        }
+        try expectEqual(
+            try FileSystem.confined(readSwap) { try read(root.appendingPathComponent("a/kept.txt")) },
+            "kept\n",
+            "confined.read.race-reads-what-was-checked"
+        )
+        try FileManager.default.removeItem(at: root.appendingPathComponent("a"))
+        try FileManager.default.moveItem(at: root.appendingPathComponent("a-moved"), to: root.appendingPathComponent("a"))
+
         // A validator refusal stops the operation.
         let denying = FileSystemConfinement(roots: [root]) { _, logical, _ in
             if logical.lastPathComponent == "denied.txt" {
