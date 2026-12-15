@@ -202,6 +202,19 @@ extension TestIO {
         try FileManager.default.removeItem(at: root.appendingPathComponent("a"))
         try FileManager.default.moveItem(at: root.appendingPathComponent("a-moved"), to: root.appendingPathComponent("a"))
 
+        // A confinement that follows no links refuses even one inside the root.
+        let noLinks = FileSystemConfinement(roots: [root], followsLinks: false)
+        do {
+            _ = try FileSystem.confined(noLinks) { try read(root.appendingPathComponent("a/inside")) }
+            throw TestFailure(message: "followsLinks false must refuse a link inside the root")
+        } catch is FileSystemConfinementError {
+        }
+        try expectEqual(
+            try FileSystem.confined(noLinks) { try read(root.appendingPathComponent("a/b/c/f.txt")) },
+            "two\n",
+            "confined.no-links.plain-file"
+        )
+
         // A validator refusal stops the operation.
         let denying = FileSystemConfinement(roots: [root]) { _, logical, _ in
             if logical.lastPathComponent == "denied.txt" {

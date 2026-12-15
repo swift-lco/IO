@@ -53,11 +53,16 @@ public struct FileSystemConfinement: Sendable {
 
     public let roots: [Root]
     public let validate: Validation?
+    /// False: a final symlink is never followed, even one inside the roots
+    /// (a workspace with `symlinks: .never`). Links in parents always fail.
+    public let followsLinks: Bool
 
     public init(
         roots: [URL],
+        followsLinks: Bool = true,
         validate: Validation? = nil
     ) {
+        self.followsLinks = followsLinks
         self.roots = roots.map {
             Root(
                 url: $0.standardizedFileURL,
@@ -117,6 +122,8 @@ public enum FileSystemConfinementError: Error, Sendable, Hashable, LocalizedErro
     case outsideRoots(URL)
     /// A final component led through more than 40 links.
     case symlinkLimit(URL)
+    /// A final component is a link and the confinement follows none.
+    case symlinkNotFollowed(URL)
     /// The operation has no confined form (a non-regular replace, say).
     case unsupported(String, URL)
 
@@ -126,6 +133,8 @@ public enum FileSystemConfinementError: Error, Sendable, Hashable, LocalizedErro
             return "Path resolves outside the confined roots: \(url.path)"
         case .symlinkLimit(let url):
             return "Too many symbolic links at: \(url.path)"
+        case .symlinkNotFollowed(let url):
+            return "Symbolic links are not followed: \(url.path)"
         case .unsupported(let operation, let url):
             return "\(operation) has no confined form for: \(url.path)"
         }

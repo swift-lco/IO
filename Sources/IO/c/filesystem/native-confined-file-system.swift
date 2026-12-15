@@ -139,6 +139,10 @@ enum NativeConfinedFileSystem {
                 return parent
             }
 
+            guard confinement.followsLinks else {
+                throw FileSystemConfinementError.symlinkNotFollowed(current)
+            }
+
             var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
             let count = readlinkat(parent.descriptor, parent.leaf, &buffer, Int(PATH_MAX))
 
