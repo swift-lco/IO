@@ -166,7 +166,7 @@ enum NativeConfinedFileSystem {
         operation: FileSystemError.Operation
     ) throws -> URL {
         URL(
-            fileURLWithPath: try followedParent(url, confinement, operation: operation, access: .read).physicalPath
+            fileURLWithPath: try followedParent(url, confinement, operation: operation, access: .inspect).physicalPath
         )
     }
 
@@ -188,8 +188,8 @@ enum NativeConfinedFileSystem {
 
         do {
             let parent = followingSymlinks
-                ? try followedParent(url, confinement, operation: .inspect, access: .read)
-                : try parent(of: url, confinement, operation: .inspect, access: .read)
+                ? try followedParent(url, confinement, operation: .inspect, access: .inspect)
+                : try parent(of: url, confinement, operation: .inspect, access: .inspect)
             var info = stat()
 
             guard fstatat(parent.descriptor, parent.leaf, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
@@ -666,7 +666,7 @@ enum NativeConfinedFileSystem {
         guard let physical = realPath(url.standardizedFileURL.path) else {
             throw FileSystemError(operation: .enumerate_directory, url: url, errno: ENOENT)
         }
-        try confinement.require(physical, .read)
+        try confinement.require(physical, .inspect)
 
         let descriptor = try openDirectory(physical, operation: .enumerate_directory, url: url)
         defer { close(descriptor) }

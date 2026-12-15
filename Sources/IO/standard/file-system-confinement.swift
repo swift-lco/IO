@@ -37,7 +37,9 @@ public struct FileSystemConfinement: Sendable {
 
     /// What an operation does at a path.
     public enum Access: Sendable, Hashable {
-        /// Inspection, listing, or the source of a copy.
+        /// Metadata and directory listings.
+        case inspect
+        /// File contents: opening for reading, or the source of a copy.
         case read
         /// Anything that creates, changes or removes.
         case write
