@@ -218,6 +218,7 @@ package enum TestIO {
         .init(name: "filesystem-missing-and-error-shape", body: testFileSystemMissingAndErrorShape),
         .init(name: "filesystem-baseline-instrumentation", body: testFileSystemBaselineInstrumentation),
         .init(name: "filesystem-c-equivalence", body: testCFileSystemEquivalence),
+        .init(name: "filesystem-link", body: testFileSystemLink),
         .init(name: "filesystem-native-path-substrate", body: testNativePathSubstrate),
         .init(name: "filesystem-c-directory-inspector-strategy", body: testCDirectoryInspectorStrategy),
         .init(name: "filesystem-error-model", body: testFileSystemErrorModel),

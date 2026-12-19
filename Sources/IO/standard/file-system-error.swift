@@ -31,6 +31,8 @@ public struct FileSystemError:
         case replace
         case remove
         case set_permissions
+        case create_symbolic_link
+        case read_symbolic_link
     }
 
     public enum Reason:
