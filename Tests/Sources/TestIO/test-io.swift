@@ -188,6 +188,7 @@ package enum TestIO {
         .init(name: "system-file-destination-descriptor-lifecycle", body: testSystemFileDestinationDescriptorLifecycle),
         .init(name: "system-file-destination-explicit-close", body: testSystemFileDestinationExplicitCloseIsIdempotent),
         .init(name: "system-file-destination-closed-error", body: testSystemFileDestinationClosedError),
+        .init(name: "mapped-file", body: testMappedFile),
         .init(name: "transfer-memory-to-file", body: testMemoryToFileTransfer),
         .init(name: "transfer-file-to-memory", body: testFileToMemoryTransfer),
         .init(name: "transfer-file-to-file", body: testFileToFileTransfer),

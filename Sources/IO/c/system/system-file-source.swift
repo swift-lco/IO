@@ -11,6 +11,7 @@ public enum SystemFileSourceError: Error, Sendable, Equatable {
     case cache(path: String, code: Int32)
     case inspect(path: String, code: Int32)
     case read(path: String, code: Int32)
+    case map(path: String, code: Int32)
     case close(path: String, code: Int32)
     case closed(path: String)
 }
@@ -24,7 +25,7 @@ public extension SystemFileSourceError {
             return .init(operation: .open, url: URL(fileURLWithPath: path), errno: code)
         case .inspect(let path, let code):
             return .init(operation: .inspect, url: URL(fileURLWithPath: path), errno: code)
-        case .read(let path, let code):
+        case .read(let path, let code), .map(let path, let code):
             return .init(operation: .read, url: URL(fileURLWithPath: path), errno: code)
         case .close(let path, let code):
             return .init(operation: .close, url: URL(fileURLWithPath: path), errno: code)
@@ -150,6 +151,35 @@ public struct SystemFileSource: SourceBackend, ~Copyable {
             url: url ?? URL(fileURLWithPath: path),
             info: info
         )
+    }
+
+    /// Maps the first `byteCount` bytes of the opened file; nil for none
+    /// (`mmap` refuses an empty length). Private and copy-on-write: a `Data`
+    /// over it that is mutated changes its own pages, never the file.
+    borrowing func map(
+        byteCount: Int
+    ) throws -> UnsafeMutableRawPointer? {
+        guard byteCount > 0 else {
+            return nil
+        }
+
+        let base = mmap(
+            nil,
+            byteCount,
+            PROT_READ | PROT_WRITE,
+            MAP_PRIVATE,
+            descriptor,
+            0
+        )
+
+        guard let base, base != MAP_FAILED else {
+            throw SystemFileSourceError.map(
+                path: path,
+                code: errno
+            )
+        }
+
+        return base
     }
 
     public mutating func refill(
