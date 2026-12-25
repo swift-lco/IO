@@ -33,6 +33,8 @@ public struct FileSystemError:
         case set_permissions
         case create_symbolic_link
         case read_symbolic_link
+        case set_tags
+        case download
     }
 
     public enum Reason:
