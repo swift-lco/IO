@@ -20,5 +20,10 @@ extension TestIO {
         try expectEqual(mode, 0o400, "and stays read-only")
         #endif
         try expectEqual(FileSystem.default.cloud.isLocal(file), true, "an ordinary file is local")
+        do {
+            try FileSystem.default.cloud.evict(file)
+            try expectEqual(true, false, "an ordinary file must not be evicted")
+        } catch is CocoaError {}
+        try expectEqual(FileSystem.default.cloud.isLocal(file), true, "and it is still there")
     }
 }

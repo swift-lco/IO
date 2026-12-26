@@ -53,4 +53,16 @@ public extension FileSystem.Cloud {
         }
         #endif
     }
+
+    /// Frees the local copy of an uploaded file; it stays in the cloud and
+    /// can be downloaded again. Fails for a file that is not in the cloud or
+    /// has changes that are not uploaded yet.
+    func evict(
+        _ url: URL
+    ) throws {
+        #if canImport(Darwin)
+        guard isLocal(url) else { return }
+        try FileManager.default.evictUbiquitousItem(at: url.standardizedFileURL)
+        #endif
+    }
 }
